@@ -168,8 +168,8 @@ export default async function DashboardPage() {
         })
       : Promise.resolve(0),
 
-    // Données financières & activités quotidiennes pour l'Administrateur
-    isAdmin
+    // Données financières & activités quotidiennes pour l'Administrateur & Petite Caisse
+    isAdmin || session.role === 'RECEPTIONIST'
       ? prisma.cashTransaction.findMany({
           where: { clinicId: session.clinicId },
           include: {
@@ -218,55 +218,62 @@ export default async function DashboardPage() {
       : Promise.resolve(null),
   ]);
 
-  // Calcul des soldes de trésorerie réels & données graphiques pour l'Admin
+  // Calcul des soldes de trésorerie réels (Petite Caisse, Actes Spécifiques, Grande Caisse, Banque)
+  const isClinicPharmacyExpense = (cat?: string | null) =>
+    cat === 'Dépense Clinique (Pharmacie)' || cat === 'Dépense Dentisterie (Pharmacie)';
+
+  // 1. Petite Caisse : Actes & Soins Ordinaires
+  const petiteList = allCashTransactions.filter((e) => (e.cashRegister || 'PETITE_CAISSE') === 'PETITE_CAISSE');
+  const petitesRecettes = petiteList.filter((e) => e.type === 'INCOME').reduce((s, e) => s + e.amount, 0);
+  const petitesSorties = petiteList
+    .filter((e) => e.type === 'EXPENSE' && e.category !== 'Salaires & Paie' && !isClinicPharmacyExpense(e.category))
+    .reduce((s, e) => s + e.amount, 0);
+  const petiteCaisseActes = Math.max(0, petitesRecettes - petitesSorties);
+
+  // 2. Petite Caisse : Actes Spécifiques
+  const petiteSpecList = allCashTransactions.filter((e) => e.cashRegister === 'PETITE_CAISSE_WEEKEND');
+  const petiteSpecRecettes = petiteSpecList.filter((e) => e.type === 'INCOME').reduce((s, e) => s + e.amount, 0);
+  const petiteSpecSorties = petiteSpecList.filter((e) => e.type === 'EXPENSE').reduce((s, e) => s + e.amount, 0);
+  const petiteCaisseActesSpecifiques = Math.max(0, petiteSpecRecettes - petiteSpecSorties);
+
+  // 3. Petite Caisse : Total Réel Disponible
+  const petiteCaisseTotal = petiteCaisseActes + petiteCaisseActesSpecifiques;
+
+  // 4. Grande Caisse & Banque (pour Admin / Comptable)
+  const grandeList = allCashTransactions.filter((e) => e.cashRegister === 'GRANDE_CAISSE');
+  const grandeRecettes = grandeList
+    .filter((e) => e.type === 'INCOME' || (e.category || '').toLowerCase().includes('reçu'))
+    .reduce((s, e) => s + e.amount, 0);
+  const grandeSorties = allCashTransactions
+    .filter(
+      (e) =>
+        (e.cashRegister === 'GRANDE_CAISSE' || e.category === 'Salaires & Paie' || isClinicPharmacyExpense(e.category)) &&
+        e.type === 'EXPENSE' &&
+        !(e.category || '').toLowerCase().includes('reçu')
+    )
+    .reduce((s, e) => s + e.amount, 0);
+  const grandeCaisse = grandeRecettes - grandeSorties;
+
+  const banqueList = allCashTransactions.filter((e) => e.cashRegister === 'BANQUE');
+  const banqueRecettes = banqueList.filter((e) => e.type === 'INCOME').reduce((s, e) => s + e.amount, 0);
+  const banqueSorties = banqueList.filter((e) => e.type === 'EXPENSE').reduce((s, e) => s + e.amount, 0);
+  const banque = banqueRecettes - banqueSorties;
+
   let treasuryBalances = {
-    petiteCaisse: 0,
-    grandeCaisse: 0,
-    banque: 0,
-    totalTreasury: 0,
+    petiteCaisse: petiteCaisseActes,
+    petiteCaisseActes,
+    petiteCaisseActesSpecifiques,
+    petiteCaisseTotal,
+    grandeCaisse,
+    banque,
+    totalTreasury: petiteCaisseActes + grandeCaisse + banque,
     bankName: bankNameSetting?.value || 'Banque',
   };
+
   let dailyChartData: { dateKey: string; label: string; Recettes: number; Depenses: number }[] = [];
   let monthlyChartData: { month: string; Recettes: number; Depenses: number }[] = [];
 
   if (isAdmin) {
-    // 1. Soldes exacts des 3 caisses (identique à Gestion Solde /expenses)
-    const isClinicPharmacyExpense = (cat?: string | null) =>
-      cat === 'Dépense Clinique (Pharmacie)' || cat === 'Dépense Dentisterie (Pharmacie)';
-
-    const petiteList = allCashTransactions.filter((e) => (e.cashRegister || 'PETITE_CAISSE') === 'PETITE_CAISSE');
-    const petitesRecettes = petiteList.filter((e) => e.type === 'INCOME').reduce((s, e) => s + e.amount, 0);
-    const petitesSorties = petiteList
-      .filter((e) => e.type === 'EXPENSE' && e.category !== 'Salaires & Paie' && !isClinicPharmacyExpense(e.category))
-      .reduce((s, e) => s + e.amount, 0);
-    const petiteCaisse = Math.max(0, petitesRecettes - petitesSorties);
-
-    const grandeList = allCashTransactions.filter((e) => e.cashRegister === 'GRANDE_CAISSE');
-    const grandeRecettes = grandeList
-      .filter((e) => e.type === 'INCOME' || (e.category || '').toLowerCase().includes('reçu'))
-      .reduce((s, e) => s + e.amount, 0);
-    const grandeSorties = allCashTransactions
-      .filter(
-        (e) =>
-          (e.cashRegister === 'GRANDE_CAISSE' || e.category === 'Salaires & Paie' || isClinicPharmacyExpense(e.category)) &&
-          e.type === 'EXPENSE' &&
-          !(e.category || '').toLowerCase().includes('reçu')
-      )
-      .reduce((s, e) => s + e.amount, 0);
-    const grandeCaisse = grandeRecettes - grandeSorties;
-
-    const banqueList = allCashTransactions.filter((e) => e.cashRegister === 'BANQUE');
-    const banqueRecettes = banqueList.filter((e) => e.type === 'INCOME').reduce((s, e) => s + e.amount, 0);
-    const banqueSorties = banqueList.filter((e) => e.type === 'EXPENSE').reduce((s, e) => s + e.amount, 0);
-    const banque = banqueRecettes - banqueSorties;
-
-    treasuryBalances = {
-      petiteCaisse,
-      grandeCaisse,
-      banque,
-      totalTreasury: petiteCaisse + grandeCaisse + banque,
-      bankName: bankNameSetting?.value || 'Banque',
-    };
 
     // 2. Graphique des 14 derniers jours (données réelles)
     const realTxs = allCashTransactions.filter((tx) => !isInternalTransferTx(tx));

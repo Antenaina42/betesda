@@ -44,6 +44,9 @@ import { getRoleBadgeLabel } from '@/lib/permissions';
 
 interface TreasuryBalances {
   petiteCaisse: number;
+  petiteCaisseActes?: number;
+  petiteCaisseActesSpecifiques?: number;
+  petiteCaisseTotal?: number;
   grandeCaisse: number;
   banque: number;
   totalTreasury: number;
@@ -112,7 +115,7 @@ export default function DashboardClient({
   recentPatients = [],
   recentConsultations = [],
   doctorAppointments = [],
-  treasuryBalances = { petiteCaisse: 0, grandeCaisse: 0, banque: 0, totalTreasury: 0, bankName: 'Banque' },
+  treasuryBalances = { petiteCaisse: 0, petiteCaisseActes: 0, petiteCaisseActesSpecifiques: 0, petiteCaisseTotal: 0, grandeCaisse: 0, banque: 0, totalTreasury: 0, bankName: 'Banque' },
   adminCashTransactions = [],
   adminConsumableDeliveries = [],
   adminAuditLogs = [],
@@ -444,7 +447,7 @@ export default function DashboardClient({
           <p className="text-sm text-white/90 mt-1 max-w-2xl">
             {isReceptionist ? (
               <>
-                Espace Accueil &amp; Caisse de Consultation. Vous avez{' '}
+                Espace Petite Caisse &amp; Encaissement. Vous avez{' '}
                 <span className="font-bold underline">{initialStats.consultationsToday} consultations</span> encaissées aujourd'hui et{' '}
                 <span className="font-bold underline">{initialStats.patientsToday} nouveaux patients</span> accueillis.
               </>
@@ -482,10 +485,17 @@ export default function DashboardClient({
                 <span>Caisse consultation</span>
               </Link>
               <Link
-                href="/pharmacy/sales"
-                className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-bold bg-white text-blue-700 hover:bg-blue-50 shadow-sm transition-colors"
+                href="/expenses?tab=transfers"
+                className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-bold bg-white/20 hover:bg-white/30 text-white border border-white/30 backdrop-blur-xs transition-colors"
               >
-                <ShoppingBag className="w-4 h-4 text-blue-600" />
+                <ArrowRightLeft className="w-4 h-4" />
+                <span>Versement Grande Caisse</span>
+              </Link>
+              <Link
+                href="/pharmacy/sales"
+                className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-bold bg-white/20 hover:bg-white/30 text-white border border-white/30 backdrop-blur-xs transition-colors"
+              >
+                <ShoppingBag className="w-4 h-4" />
                 <span>Commande de paiement</span>
               </Link>
             </>
@@ -539,10 +549,131 @@ export default function DashboardClient({
       </div>
 
       {/* ========================================================================= */}
-      {/* VUE 1 : ACCUEIL                                                           */}
+      {/* VUE 1 : ESPACE PETITE CAISSE (DISPONIBILITÉS FINANCIÈRES EN TEMPS RÉEL)   */}
       {/* ========================================================================= */}
       {isReceptionist && (
         <>
+          {/* SECTION FINANCIÈRE MISE EN AVANT : MONTANTS RÉELS EN PETITE CAISSE */}
+          <div className="space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-black text-slate-900 flex items-center gap-2">
+                  <Wallet className="w-5 h-5 text-emerald-600" />
+                  <span>Disponibilités en Petite Caisse (Argent Réel en Caisse)</span>
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Montants réels actuellement en caisse • Déduits automatiquement lors d&apos;un versement vers la Grande Caisse.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <Link
+                  href="/expenses?tab=transfers"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-black bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-colors cursor-pointer"
+                >
+                  <ArrowRightLeft className="w-3.5 h-3.5" />
+                  <span>Faire un Versement →</span>
+                </Link>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {/* CARTE 1 : MONTANT TOTAL EN PETITE CAISSE */}
+              <div className="p-5 rounded-2xl bg-gradient-to-br from-emerald-700 via-emerald-800 to-teal-950 text-white shadow-md relative overflow-hidden flex flex-col justify-between">
+                <div className="absolute -right-4 -bottom-4 w-28 h-28 rounded-full bg-white/5 pointer-events-none blur-xl" />
+                <div>
+                  <div className="flex items-center justify-between">
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-500/30 text-emerald-200 uppercase tracking-wider border border-emerald-400/30">
+                      <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                      Argent Réel en Caisse
+                    </span>
+                    <Wallet className="w-5 h-5 text-emerald-300" />
+                  </div>
+                  <div className="mt-3">
+                    <div className="text-[11px] font-bold text-emerald-200 uppercase tracking-wide">
+                      Total Disponible en Petite Caisse
+                    </div>
+                    <div className="text-3xl font-black font-mono tracking-tight text-white mt-0.5">
+                      {formatCurrency(
+                        treasuryBalances.petiteCaisseTotal ??
+                          (treasuryBalances.petiteCaisseActes || treasuryBalances.petiteCaisse || 0) +
+                            (treasuryBalances.petiteCaisseActesSpecifiques || 0)
+                      )}
+                    </div>
+                  </div>
+                </div>
+                <div className="mt-4 pt-3 border-t border-white/15 flex items-center justify-between text-[11px] text-emerald-100">
+                  <span>Cumul Actes Ordinaires + Spécifiques</span>
+                  <Link
+                    href="/expenses"
+                    className="font-bold underline hover:text-white"
+                  >
+                    Détails caisse →
+                  </Link>
+                </div>
+              </div>
+
+              {/* CARTE 2 : MONTANT ACTES ORDINAIRES */}
+              <div className="p-5 rounded-2xl bg-white border-2 border-emerald-200 shadow-xs flex flex-col justify-between hover:border-emerald-300 transition-all">
+                <div>
+                  <div className="flex items-center justify-between">
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                      <Receipt className="w-3 h-3 text-emerald-600" />
+                      Actes &amp; Soins Ordinaires
+                    </span>
+                    <Link
+                      href="/expenses?tab=transfers"
+                      className="text-[10px] font-bold text-emerald-700 hover:underline"
+                    >
+                      Verser →
+                    </Link>
+                  </div>
+                  <div className="mt-3">
+                    <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">
+                      Montant Actes Ordinaires
+                    </div>
+                    <div className="text-2xl font-black font-mono tracking-tight text-emerald-800 mt-0.5">
+                      {formatCurrency(
+                        treasuryBalances.petiteCaisseActes ?? treasuryBalances.petiteCaisse ?? 0
+                      )}
+                    </div>
+                  </div>
+                </div>
+                <div className="mt-3 pt-2.5 border-t border-slate-100 text-[11px] text-slate-500">
+                  Disponible après déduction des dépenses et versements vers la Grande Caisse.
+                </div>
+              </div>
+
+              {/* CARTE 3 : MONTANT ACTES SPÉCIFIQUES */}
+              <div className="p-5 rounded-2xl bg-white border-2 border-purple-200 shadow-xs flex flex-col justify-between hover:border-purple-300 transition-all">
+                <div>
+                  <div className="flex items-center justify-between">
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-purple-50 text-purple-800 border border-purple-200">
+                      <Calendar className="w-3 h-3 text-purple-600" />
+                      Actes Spécifiques
+                    </span>
+                    <Link
+                      href="/expenses?tab=specific-acts"
+                      className="text-[10px] font-bold text-purple-700 hover:underline"
+                    >
+                      Verser →
+                    </Link>
+                  </div>
+                  <div className="mt-3">
+                    <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">
+                      Montant Actes Spécifiques
+                    </div>
+                    <div className="text-2xl font-black font-mono tracking-tight text-purple-900 mt-0.5">
+                      {formatCurrency(treasuryBalances.petiteCaisseActesSpecifiques ?? 0)}
+                    </div>
+                  </div>
+                </div>
+                <div className="mt-3 pt-2.5 border-t border-slate-100 text-[11px] text-slate-500">
+                  Encaissé en Petite Caisse, diminue lors du versement spécifique vers la Grande Caisse.
+                </div>
+              </div>
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
             <div className="p-5 bg-white rounded-xl border border-slate-200 shadow-xs flex items-center justify-between">
               <div>
