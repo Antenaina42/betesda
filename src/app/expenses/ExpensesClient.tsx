@@ -43,6 +43,7 @@ import {
   Landmark,
   Settings,
 } from 'lucide-react';
+import { printRequisitionTicket } from '@/lib/requisitionTicket';
 import MedicineSearchSelect from '@/components/pharmacy/MedicineSearchSelect';
 import { formatCurrency, formatDate, formatDateTime } from '@/lib/formatters';
 import { AuthUser } from '@/types';
@@ -434,6 +435,10 @@ export default function ExpensesClient({
   const [weekendDoctorFilter, setWeekendDoctorFilter] = useState('ALL');
   const [printedWeekendPayment, setPrintedWeekendPayment] = useState<ExpenseTx | null>(null);
 
+  // Filtres Bons de Commande Médicaments (Petite Caisse)
+  const [requisitionSearchFilter, setRequisitionSearchFilter] = useState('');
+  const [requisitionMonthFilter, setRequisitionMonthFilter] = useState('ALL');
+
   // Nom complet de l'utilisateur connecté (figé pour émetteur / demandeur)
   const connectedUserFullName =
     `${currentUser.firstName || ''} ${currentUser.lastName || ''}`.trim() || 'Opérateur';
@@ -576,6 +581,41 @@ export default function ExpensesClient({
     () => expenses.filter((e) => e.category !== 'Salaires & Paie' && e.category !== 'Dépense Clinique (Pharmacie)').reduce((sum, e) => sum + e.amount, 0),
     [expenses]
   );
+
+  // Mois disponibles pour le filtre des bons de commande
+  const requisitionAvailableMonths = useMemo(() => {
+    const set = new Set<string>();
+    clinicRequisitions.forEach((req) => {
+      const d = new Date(req.date);
+      if (!isNaN(d.getTime())) {
+        set.add(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`);
+      }
+    });
+    return Array.from(set).sort().reverse();
+  }, [clinicRequisitions]);
+
+  // Bons de commande filtrés (recherche & mois)
+  const filteredClinicRequisitions = useMemo(() => {
+    return clinicRequisitions.filter((req) => {
+      if (requisitionMonthFilter !== 'ALL') {
+        const d = new Date(req.date);
+        const mKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+        if (mKey !== requisitionMonthFilter) return false;
+      }
+      if (requisitionSearchFilter.trim()) {
+        const q = requisitionSearchFilter.toLowerCase();
+        const matchesRef = (req.requisitionNumber || '').toLowerCase().includes(q);
+        const matchesDept = (req.department || '').toLowerCase().includes(q);
+        const matchesReqBy = (req.requestedBy || '').toLowerCase().includes(q);
+        const matchesReason = (req.reason || '').toLowerCase().includes(q);
+        const matchesItems = (req.itemsJson || '').toLowerCase().includes(q);
+        if (!matchesRef && !matchesDept && !matchesReqBy && !matchesReason && !matchesItems) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }, [clinicRequisitions, requisitionMonthFilter, requisitionSearchFilter]);
 
   // =========================================================================
   // CALCULS COMPLETS DES SOLDES PETITE CAISSE (ACCUEIL) & GRANDE CAISSE (ADMIN)
@@ -4311,12 +4351,39 @@ export default function ExpensesClient({
             </div>
           </div>
 
+          {/* Filtres Prélèvements / Bons de Commande */}
+          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex flex-wrap items-center gap-3 text-xs">
+            <div className="flex items-center gap-2">
+              <span className="font-bold text-slate-600">Rechercher :</span>
+              <input
+                type="text"
+                placeholder="N° prélèvement, service, demandeur, motif..."
+                value={requisitionSearchFilter}
+                onChange={(e) => setRequisitionSearchFilter(e.target.value)}
+                className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white font-semibold text-slate-800 w-64"
+              />
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="font-bold text-slate-600">Mois :</span>
+              <select
+                value={requisitionMonthFilter}
+                onChange={(e) => setRequisitionMonthFilter(e.target.value)}
+                className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white font-semibold text-slate-800"
+              >
+                <option value="ALL">Tous les mois</option>
+                {requisitionAvailableMonths.map((m) => (
+                  <option key={m} value={m}>{m}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
               <div>
                 <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
                   <Pill className="w-4 h-4 text-indigo-600" />
-                  <span>Prélèvements Pharmacie pour l&apos;Usage Clinique ({clinicRequisitions.length})</span>
+                  <span>Prélèvements Pharmacie pour l&apos;Usage Clinique ({filteredClinicRequisitions.length})</span>
                 </h3>
                 <p className="text-[11px] text-slate-500 mt-0.5">
                   Consommation interne : les médicaments prélevés sont décomptés du stock pharmacie et imputés en sortie de Grande Caisse.
@@ -4353,14 +4420,14 @@ export default function ExpensesClient({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {clinicRequisitions.length === 0 ? (
+                  {filteredClinicRequisitions.length === 0 ? (
                     <tr>
                       <td colSpan={8} className="px-4 py-10 text-center text-slate-400">
                         Aucun prélèvement pharmacie enregistré pour l'instant.
                       </td>
                     </tr>
                   ) : (
-                    clinicRequisitions.map((req) => {
+                    filteredClinicRequisitions.map((req) => {
                       let items = [];
                       try {
                         items = JSON.parse(req.itemsJson);
@@ -4398,14 +4465,234 @@ export default function ExpensesClient({
                             {formatCurrency(req.totalCost)}
                           </td>
                           <td className="px-4 py-3 text-center whitespace-nowrap">
-                            <button
-                              type="button"
-                              onClick={() => setPrintedRequisition({ req, items })}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200 transition-colors"
-                            >
-                              <Printer className="w-3.5 h-3.5" />
-                              <span>Bon Sortie</span>
-                            </button>
+                            <div className="flex items-center justify-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  printRequisitionTicket({
+                                    clinic,
+                                    requisitionNumber: req.requisitionNumber,
+                                    date: req.date,
+                                    department: req.department,
+                                    requestedBy: req.requestedBy,
+                                    reason: req.reason,
+                                    notes: req.notes,
+                                    items: items.map((it: any) => ({
+                                      medicineName: it.medicineName,
+                                      quantity: it.quantity,
+                                      unitPrice: it.unitPrice,
+                                      totalPrice: (it.unitPrice || 0) * (it.quantity || 1),
+                                    })),
+                                    totalCost: req.totalCost,
+                                  });
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-black bg-amber-50 text-amber-800 hover:bg-amber-100 border border-amber-300 transition-colors cursor-pointer shadow-2xs"
+                                title="Imprimer directement sur l'imprimante ticket thermique 80mm"
+                              >
+                                <Printer className="w-3.5 h-3.5 text-amber-700" />
+                                <span>Ticket (80mm)</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setPrintedRequisition({ req, items })}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200 transition-colors cursor-pointer"
+                                title="Aperçu et impression au format A4"
+                              >
+                                <FileText className="w-3.5 h-3.5 text-indigo-600" />
+                                <span>A4</span>
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* ONGLET 3b : BONS DE COMMANDE MÉDICAMENTS (VUE PETITE CAISSE)              */}
+      {/* ========================================================================= */}
+      {activeTab === 'clinic-medicines' && isReceptionist && (
+        <div className="space-y-6">
+          {/* En-tête Bons de Commande */}
+          <div className="p-5 rounded-2xl bg-gradient-to-r from-indigo-950 via-indigo-900 to-slate-900 text-white shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black bg-indigo-500/30 text-indigo-200 uppercase tracking-wider border border-indigo-400/30">
+                <Pill className="w-3.5 h-3.5" />
+                <span>Petite Caisse • Bons de Commande</span>
+              </span>
+              <h3 className="text-lg font-black">
+                Historique des Bons de Commande Médicaments
+              </h3>
+              <p className="text-xs text-indigo-200">
+                Suivi de tous les prélèvements de médicaments internes demandés par la Petite Caisse pour l{"'"}usage de la clinique.
+              </p>
+            </div>
+            <div className="bg-white/10 border border-white/20 rounded-xl px-4 py-3 text-right shrink-0">
+              <div className="text-[10px] font-bold text-indigo-200 uppercase">Total Bons de Commande</div>
+              <div className="text-2xl font-black font-mono text-amber-300">
+                {formatCurrency(totalClinicRequisitions)}
+              </div>
+              <div className="text-[10px] text-indigo-200">{clinicRequisitions.length} bon(s) émis</div>
+            </div>
+          </div>
+
+          {/* Filtres */}
+          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex flex-wrap items-center gap-3 text-xs">
+            <div className="flex items-center gap-2">
+              <span className="font-bold text-slate-600">Rechercher :</span>
+              <input
+                type="text"
+                placeholder="N° bon, service, demandeur, motif..."
+                value={requisitionSearchFilter}
+                onChange={(e) => setRequisitionSearchFilter(e.target.value)}
+                className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white font-semibold text-slate-800 w-64"
+              />
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="font-bold text-slate-600">Mois :</span>
+              <select
+                value={requisitionMonthFilter}
+                onChange={(e) => setRequisitionMonthFilter(e.target.value)}
+                className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white font-semibold text-slate-800"
+              >
+                <option value="ALL">Tous les mois</option>
+                {requisitionAvailableMonths.map((m) => (
+                  <option key={m} value={m}>{m}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* Tableau Historique */}
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
+                  <Pill className="w-4 h-4 text-indigo-600" />
+                  <span>Bons de Commande Médicaments ({filteredClinicRequisitions.length})</span>
+                </h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Historique complet de tous les bons de commande émis par la Petite Caisse.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setError('');
+                  setRequisitionRequester(connectedUserFullName);
+                  setShowRequisitionModal(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-black text-white bg-indigo-600 hover:bg-indigo-700 shadow-sm transition-colors cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Nouveau Bon de Commande</span>
+              </button>
+            </div>
+
+            <div className="overflow-x-auto border border-slate-200 rounded-xl">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead className="bg-slate-100/70 border-b border-slate-200 text-[10px] font-bold text-slate-600 uppercase tracking-wider">
+                  <tr>
+                    <th className="px-4 py-3">N° Bon</th>
+                    <th className="px-4 py-3">Date</th>
+                    <th className="px-4 py-3">Service</th>
+                    <th className="px-4 py-3">Demandé par</th>
+                    <th className="px-4 py-3">Motif</th>
+                    <th className="px-4 py-3">Médicaments (Unités)</th>
+                    <th className="px-4 py-3 text-right">Valeur</th>
+                    <th className="px-4 py-3 text-center">Imprimer</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredClinicRequisitions.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="px-4 py-10 text-center text-slate-400">
+                        Aucun bon de commande trouvé.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredClinicRequisitions.map((req) => {
+                      let items: any[] = [];
+                      try {
+                        items = JSON.parse(req.itemsJson);
+                      } catch (e) {
+                        items = [];
+                      }
+
+                      return (
+                        <tr key={req.id} className="hover:bg-slate-50/70 transition-colors">
+                          <td className="px-4 py-3 font-mono font-bold text-indigo-700 whitespace-nowrap">
+                            {req.requisitionNumber}
+                          </td>
+                          <td className="px-4 py-3 text-slate-500 whitespace-nowrap">
+                            {formatDateTime(req.date)}
+                          </td>
+                          <td className="px-4 py-3 font-extrabold text-slate-900">
+                            {req.department}
+                          </td>
+                          <td className="px-4 py-3 text-slate-700">
+                            {req.requestedBy}
+                          </td>
+                          <td className="px-4 py-3 text-slate-600 max-w-xs truncate">
+                            {req.reason}
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="space-y-0.5">
+                              {items.map((it: any, idx: number) => (
+                                <div key={idx} className="text-[11px] text-slate-700">
+                                  • {it.medicineName} : <span className="font-bold text-indigo-700">{it.quantity} unités</span>
+                                </div>
+                              ))}
+                            </div>
+                          </td>
+                          <td className="px-4 py-3 text-right font-black text-indigo-900 whitespace-nowrap">
+                            {formatCurrency(req.totalCost)}
+                          </td>
+                          <td className="px-4 py-3 text-center whitespace-nowrap">
+                            <div className="flex items-center justify-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  printRequisitionTicket({
+                                    clinic,
+                                    requisitionNumber: req.requisitionNumber,
+                                    date: req.date,
+                                    department: req.department,
+                                    requestedBy: req.requestedBy,
+                                    reason: req.reason,
+                                    notes: req.notes,
+                                    items: items.map((it: any) => ({
+                                      medicineName: it.medicineName,
+                                      quantity: it.quantity,
+                                      unitPrice: it.unitPrice,
+                                      totalPrice: (it.unitPrice || 0) * (it.quantity || 1),
+                                    })),
+                                    totalCost: req.totalCost,
+                                  });
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-black bg-amber-50 text-amber-800 hover:bg-amber-100 border border-amber-300 transition-colors cursor-pointer shadow-2xs"
+                                title="Imprimer directement sur l'imprimante ticket thermique 80mm"
+                              >
+                                <Printer className="w-3.5 h-3.5 text-amber-700" />
+                                <span>Ticket (80mm)</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setPrintedRequisition({ req, items })}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200 transition-colors cursor-pointer"
+                                title="Aperçu et impression au format A4"
+                              >
+                                <FileText className="w-3.5 h-3.5 text-indigo-600" />
+                                <span>A4</span>
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       );
@@ -7172,16 +7459,42 @@ export default function ExpensesClient({
           <div className="no-print flex items-center justify-between w-full max-w-3xl my-3 p-3 bg-slate-900 rounded-xl text-white shadow-lg border border-slate-800">
             <div className="flex items-center gap-2 text-xs font-bold">
               <FileText className="w-4 h-4 text-indigo-400" />
-              <span>Aperçu de la Page A4 • Bon de Sortie &amp; Livraison Pharmacie</span>
+              <span>Aperçu Document • Bon de Commande &amp; Sortie Pharmacie</span>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  printRequisitionTicket({
+                    clinic,
+                    requisitionNumber: printedRequisition.req.requisitionNumber,
+                    date: printedRequisition.req.date,
+                    department: printedRequisition.req.department,
+                    requestedBy: printedRequisition.req.requestedBy,
+                    reason: printedRequisition.req.reason,
+                    notes: printedRequisition.req.notes,
+                    items: printedRequisition.items.map((it: any) => ({
+                      medicineName: it.medicineName,
+                      quantity: it.quantity,
+                      unitPrice: it.unitPrice,
+                      totalPrice: (it.unitPrice || 0) * (it.quantity || 1),
+                    })),
+                    totalCost: printedRequisition.req.totalCost,
+                  });
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-black bg-amber-400 hover:bg-amber-500 text-slate-950 shadow-md transition-all cursor-pointer"
+                title="Imprimer directement sur l'imprimante thermique de caisse (XP-80C / 80mm)"
+              >
+                <Printer className="w-4 h-4 text-slate-950" />
+                <span>Imprimer Ticket (80mm)</span>
+              </button>
               <button
                 type="button"
                 onClick={() => handlePrintCleanA4(`Bon_Livraison_Pharmacie_${printedRequisition.req.requisitionNumber}`)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-black bg-indigo-600 hover:bg-indigo-700 text-white shadow-md transition-all cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-black bg-indigo-600 hover:bg-indigo-700 text-white shadow-md transition-all cursor-pointer"
               >
-                <Printer className="w-4 h-4" />
-                <span>Imprimer / Télécharger PDF A4</span>
+                <FileText className="w-4 h-4" />
+                <span>Imprimer A4 (PDF)</span>
               </button>
               <button
                 type="button"

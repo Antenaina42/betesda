@@ -73,7 +73,7 @@ body {
 }
 
 @page {
-  size: A4 portrait;
+  size: auto;
   margin: 0mm; /* Supprime complètement les en-têtes et pieds de page du navigateur (titre et URL) */
 }
 
